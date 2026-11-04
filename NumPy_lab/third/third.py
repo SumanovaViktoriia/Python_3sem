@@ -44,7 +44,6 @@ def update(frame):
     step_text.set_text(f'Шаг: {frame} / {steps}')
     return line, step_text
 
-# ИЗМЕНЕНИЕ ЗДЕСЬ: blit=False вместо blit=True
 ani = animation.FuncAnimation(fig, update, frames=len(all_states), 
                               interval=30, blit=False)
 

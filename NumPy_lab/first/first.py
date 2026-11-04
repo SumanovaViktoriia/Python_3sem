@@ -9,7 +9,6 @@ output_folder = 'lunar_images_enhanced'
 if not os.path.exists(output_folder):
     os.makedirs(output_folder)
 
-# Проходим по всем файлам в папке
 for filename in os.listdir(input_folder):
     if filename.endswith(('.jpg')):
         file_path = os.path.join(input_folder, filename)
