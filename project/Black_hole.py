@@ -2,15 +2,20 @@ import pygame
 import math
 import random
 import sys
+import json
+from pathlib import Path
 
 # ─── Константы ───────────────────────────────────────────────
 LOGICAL_W = 1100
 LOGICAL_H = 700
 MAX_ERR = 5
 T = 0.0
+FONT_CACHE = {}
+RECORD_PATH = Path(__file__).with_name("black_hole_record.json")
 
 # ─── Инициализация ───────────────────────────────────────────
-pygame.init()
+pygame.display.init()
+pygame.font.init()
 pygame.key.set_repeat(0)
 
 # ─── Утилиты ──────────────────────────────────────────────────
@@ -23,7 +28,10 @@ def with_alpha(color, alpha):
 def draw_text_with_bg(surface, font, text, size, pos, align="center",
                       color=(255, 255, 255), alpha_bg=210):
     """Рисует текст с полупрозрачной подложкой."""
-    f = pygame.font.Font(font, size)
+    key = (font, size)
+    if key not in FONT_CACHE:
+        FONT_CACHE[key] = pygame.font.Font(font, size)
+    f = FONT_CACHE[key]
     t = f.render(text, True, color)
 
     rect = t.get_rect()
@@ -41,29 +49,18 @@ def draw_text_with_bg(surface, font, text, size, pos, align="center",
     surface.blit(t, rect)
 
 def draw_line(surface, a, b, thick, color):
-    dx = b[0] - a[0]
-    dy = b[1] - a[1]
-    length = math.hypot(dx, dy)
-    if length == 0:
-        return
-    angle = math.degrees(math.atan2(dy, dx))
-
-    # Создаём прямоугольник как «линию»
-    line_surf = pygame.Surface((length, thick), pygame.SRCALPHA)
-    line_surf.fill(color)
-    rotated = pygame.transform.rotate(line_surf, -angle)
-    rotated_rect = rotated.get_rect(center=(a[0] + dx / 2, a[1] + dy / 2))
-    surface.blit(rotated, rotated_rect)
+    pygame.draw.line(surface, color, tuple(map(int, a)),
+                     tuple(map(int, b)), max(1, int(thick)))
 
 def draw_space(surface, alpha=255):
-    """Фон — космос со звёздами."""
-    surface.fill(with_alpha((5, 7, 22), alpha))
-    for i in range(130):
-        x = (i * 83.4 + 17) % LOGICAL_W
-        y = (i * 47.1 + 39 + math.sin(T + i) * 3) % LOGICAL_H
-        r = 1 + i % 3
-        pygame.draw.circle(surface, with_alpha((180, 190, 255), alpha),
-                           (int(x), int(y)), r)
+    surface.fill((5, 7, 22))
+    for i in range(200):
+        depth = 1 + i % 3
+        x = (i * 83.4 + 17 - T * depth * 5) % LOGICAL_W
+        y = (i * 47.1 + 39) % LOGICAL_H
+        b = int(170 + 80 * math.sin(T * 2 + i))
+        color = [(b, b, 255), (b, b, b), (b, int(b * .8), 180)][i % 3]
+        pygame.draw.circle(surface, color, (int(x), int(y)), depth)
 
 # ─── Рисование фигур ─────────────────────────────────────────
 def draw_astronaut(surface, p, k=1.0, alpha=255):
@@ -94,6 +91,7 @@ def draw_astronaut(surface, p, k=1.0, alpha=255):
                        (int(p[0] + 6 * k), int(p[1] - 21 * k)), int(18 * k))
 
 def draw_alien(surface, p, k=1.0, alpha=255):
+    p = (p[0], p[1] + math.sin(T * 2 + p[0] * .01) * 5)
     skin = with_alpha((85, 230, 120), alpha)
     outline = with_alpha((20, 70, 40), alpha)
 
@@ -103,7 +101,10 @@ def draw_alien(surface, p, k=1.0, alpha=255):
     for s in (-1, 1):
         ex = int(p[0] + 12 * s * k)
         ey = int(p[1] - 8 * k)
-        pygame.draw.circle(surface, (0, 0, 0), (ex, ey), int(8 * k))
+        if (T + p[0] * .01) % 4 < .15:
+            draw_line(surface, (ex-8*k, ey), (ex+8*k, ey), 3*k, (0,0,0))
+        else:
+            pygame.draw.circle(surface, (0, 0, 0), (ex, ey), int(8 * k))
         draw_line(surface, (p[0] + 15 * s * k, p[1] - 26 * k),
                   (p[0] + 28 * s * k, p[1] - 52 * k), max(1, int(3 * k)), skin)
 
@@ -155,16 +156,31 @@ def draw_gallows(surface, errors):
         pygame.draw.circle(surface, rope, (int(b[0] + 105), int(b[1] - 130)), 22, 5)
 
 def draw_black_hole(surface, c):
+    cx, cy = map(int, c)
+    glow = pygame.Surface((420, 420), pygame.SRCALPHA)
+    for i in range(12):
+        pygame.draw.circle(glow, (140, 40, 240, 40-i*3), (210,210), 80+i*6, 6)
+    surface.blit(glow, (cx-210, cy-210))
     for i in range(8):
-        radius = 55 + i * 18
-        # Эллипс (сплюснутый круг)
-        rect = pygame.Rect(0, 0, radius * 2, int(radius * 2 * 0.55))
-        rect.center = (int(c[0]), int(c[1]))
-        pygame.draw.ellipse(surface, with_alpha((150, 60, 230), 170), rect, 3)
+        r = 55 + i*18 + math.sin(T*3+i)*5
+        rect = pygame.Rect(0,0,int(2*r),int(1.1*r))
+        rect.center = (cx,cy)
+        pygame.draw.ellipse(surface, (150,60,230), rect, 2)
+    for i in range(100):
+        r = 80 + i*17 % 110
+        a = T*180/r + i*2.4
+        x = cx + math.cos(a)*r
+        y = cy + math.sin(a)*r*.55
+        pygame.draw.circle(surface, (220,130,255), (int(x),int(y)), 1+i%3)
+    pygame.draw.circle(surface, (0,0,0), (cx,cy), 75)
+    pygame.draw.circle(surface, (220,160,255), (cx,cy), 75, 3)
 
-    # Ядро
-    pygame.draw.circle(surface, (0, 0, 0), (int(c[0]), int(c[1])), 75)
-    pygame.draw.circle(surface, (220, 160, 255), (int(c[0]), int(c[1])), 75, 4)
+
+def draw_fading_astronaut(surface, p, k, alpha):
+    layer = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+    draw_astronaut(layer, p, k)
+    layer.set_alpha(alpha)
+    surface.blit(layer, (0,0))
 
 def draw_table(surface):
     rect = pygame.Rect(420, 435, 600, 35)
@@ -174,16 +190,21 @@ def draw_table(surface):
 # ─── Логика ──────────────────────────────────────────────────
 class Words:
     def __init__(self):
-        self.words = [
-            "КОСМОС", "РАКЕТА", "ПЛАНЕТА", "ОРБИТА", "КОМЕТА",
-            "ГАЛАКТИКА", "МЕТЕОР", "СПУТНИК", "ТУМАННОСТЬ", "ГРАВИТАЦИЯ"
+        self.groups = [
+            {"ЛУНА":"Естественный спутник Земли", "МАРС":"Красная планета", "КОСМОС":"Пространство за пределами Земли", "РАКЕТА":"Аппарат для полёта в космос"},
+            {"ПЛАНЕТА":"Небесное тело, обращающееся вокруг звезды", "ОРБИТА":"Траектория движения небесного тела", "КОМЕТА":"Ледяное тело, образующее хвост около Солнца", "ГАЛАКТИКА":"Огромная система звёзд", "МЕТЕОР":"Световое явление в атмосфере", "СПУТНИК":"Тело, обращающееся вокруг другого тела"},
+            {"ТУМАННОСТЬ":"Облако газа и пыли", "ГРАВИТАЦИЯ":"Взаимное притяжение тел", "СИНГУЛЯРНОСТЬ":"Особая область в классической модели чёрной дыры", "МАГНИТОСФЕРА":"Область влияния магнитного поля планеты"}
         ]
 
-    def get(self):
-        return random.choice(self.words)
+    def get(self, difficulty=1):
+        return random.choice(list(self.groups[difficulty]))
+
+    def get_hint(self, word):
+        return next((g[word] for g in self.groups if word in g), "")
 
 class Logic:
     def __init__(self):
+        self.max_errors = MAX_ERR
         self.word = ""
         self.good = set()
         self.bad = set()
@@ -212,7 +233,7 @@ class Logic:
         return all(c in self.good for c in self.word)
 
     def lose(self):
-        return self.err() >= MAX_ERR
+        return self.err() >= self.max_errors
 
     def any_good(self):
         return len(self.good) > 0
@@ -229,7 +250,7 @@ class Logic:
         return " ".join(sorted(self.bad))
 
 # ─── Состояния ───────────────────────────────────────────────
-INTRO, PLAY, WIN, LOSE, HOLE = 0, 1, 2, 3, 4
+INTRO, PLAY, WIN, LOSE, HOLE, MENU = range(6)
 
 # ─── Игра ────────────────────────────────────────────────────
 class Game:
@@ -246,10 +267,21 @@ class Game:
         self.clock = pygame.time.Clock()
         self.words = Words()
         self.logic = Logic()
-        self.state = INTRO
+        self.state = MENU
         self.panel = 0
         self.end_time = 0.0
-        self.input_blocked = False
+        self.difficulty = 1
+        self.score = 0
+        self.wins = 0
+        self.losses = 0
+        self.hint_used = False
+        self.flash_time = -10
+        self.flash_color = (0,0,0)
+        self.record = 0
+        try:
+            self.record = max(0, int(json.loads(RECORD_PATH.read_text())["record"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
 
         # Шрифт
         self.font_path = self._find_font()
@@ -285,51 +317,103 @@ class Game:
         return None
 
     def restart(self):
-        self.logic.reset(self.words.get())
+        self.logic.reset(self.words.get(self.difficulty))
+        self.logic.max_errors = (7, 5, 3)[self.difficulty]
         self.state = PLAY
         self.panel = 0
-        self.end_time = pygame.time.get_ticks() / 1000.0
-        self.input_blocked = True
+        self.hint_used = False
+        self.flash_time = -10
+
+    def save_record(self):
+        if self.score > self.record:
+            self.record = self.score
+            try:
+                RECORD_PATH.write_text(json.dumps({"record": self.record}), encoding="utf-8")
+            except OSError:
+                pass
+
+    def check_result(self):
+        if self.logic.win():
+            self.state = WIN
+            self.wins += 1
+            self.score += 100 + 20*(self.logic.max_errors-self.logic.err())
+        elif self.logic.lose():
+            self.state = LOSE if self.logic.any_good() else HOLE
+            self.losses += 1
+        else:
+            self.save_record()
+            return
+        self.end_time = pygame.time.get_ticks()/1000
+        self.save_record()
 
     def handle_events(self):
-        global T
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
                 pygame.quit()
                 sys.exit()
-
             if e.type == pygame.KEYDOWN:
                 if e.key == pygame.K_ESCAPE:
-                    pygame.quit()
-                    sys.exit()
-
-                if e.key == pygame.K_SPACE:
-                    if self.state != PLAY:
-                        self.restart()
+                    if self.state == MENU:
+                        pygame.quit()
+                        sys.exit()
+                    self.state = MENU
                     continue
+                if self.state == MENU:
+                    if e.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                        self.difficulty = e.key - pygame.K_1
+                    elif e.key == pygame.K_SPACE:
+                        self.state = INTRO
+                        self.panel = 0
+                    continue
+                if e.key == pygame.K_SPACE and self.state != PLAY:
+                    self.restart()
+                    continue
+                if self.state != PLAY:
+                    continue
+                if e.key == pygame.K_F1:
+                    if not self.hint_used:
+                        available = sorted(set(self.logic.word)-self.logic.good)
+                        if available:
+                            self.logic.good.add(random.choice(available))
+                            self.hint_used = True
+                            self.check_result()
+                    continue
+                c = self.to_upper_ru(e.unicode) if e.unicode else None
+                if not c or self.logic.is_guessed(c):
+                    continue
+                self.logic.guess(c)
+                self.flash_time = T
+                if c in self.logic.good:
+                    self.score += 10
+                    self.flash_color = (30,220,100)
+                else:
+                    self.score = max(0,self.score-5)
+                    self.flash_color = (230,30,50)
+                self.check_result()
+            if e.type == pygame.MOUSEBUTTONDOWN and self.state == INTRO:
+                self.panel += 1
+                if self.panel > 3:
+                    self.restart()
 
-                if self.state == PLAY:
-                    if self.input_blocked:
-                        self.input_blocked = False
-                        continue
-                    c = self.to_upper_ru(e.unicode) if e.unicode else None
-                    if not c:
-                        continue
-                    if self.logic.is_guessed(c):
-                        continue
-                    self.logic.guess(c)
-                    if self.logic.win():
-                        self.state = WIN
-                        self.end_time = pygame.time.get_ticks() / 1000.0
-                    elif self.logic.lose():
-                        self.state = LOSE if self.logic.any_good() else HOLE
-                        self.end_time = pygame.time.get_ticks() / 1000.0
+    def draw_menu(self):
+        draw_space(self.canvas)
+        draw_black_hole(self.canvas, (550,240))
+        for text, size, pos in [
+            ("ЧЁРНАЯ ДЫРА", 58, (550,100)),
+            ("ПРОБЕЛ — начать приключение", 30, (550,410)),
+            ("1 — лёгкая   2 — средняя   3 — сложная", 26, (550,465)),
+            ("Сложность: " + ("лёгкая", "средняя", "сложная")[self.difficulty], 26, (550,515)),
+            (f"Рекорд: {self.record}   |   Очки: {self.score}", 24, (550,565)),
+            ("ESC — выход", 22, (550,635))]:
+            draw_text_with_bg(self.canvas,self.font_path,text,size,pos)
 
-            if e.type == pygame.MOUSEBUTTONDOWN:
-                if self.state == INTRO:
-                    self.panel += 1
-                    if self.panel > 3:
-                        self.restart()
+    def draw_flash(self):
+        elapsed = T-self.flash_time
+        if 0 <= elapsed < .25:
+            layer = pygame.Surface((LOGICAL_W,LOGICAL_H),pygame.SRCALPHA)
+            layer.fill((*self.flash_color,int(65*(1-elapsed/.25))))
+            self.canvas.blit(layer,(0,0))
+
 
     # ─── Отрисовка сцен ──────────────────────────────────────
     def draw_intro(self):
@@ -371,7 +455,7 @@ class Game:
             draw_gallows(self.canvas, MAX_ERR)
             draw_black_hole(self.canvas, (800, 330))
             draw_text_with_bg(self.canvas, self.font_path,
-                              "Правила: вводи русские буквы. Ошибок всего 5.",
+                              f"Вводи русские буквы. Ошибок всего {(7,5,3)[self.difficulty]}.",
                               28, (550, 170))
             draw_text_with_bg(self.canvas, self.font_path,
                               "Победа — ракета улетает. Нет верных букв — чёрная дыра.",
@@ -383,33 +467,40 @@ class Game:
     def draw_play(self):
         draw_space(self.canvas)
         draw_table(self.canvas)
-        draw_astronaut(self.canvas, (230, 385), 0.9)
-        draw_alien(self.canvas, (720, 340), 0.9)
-        draw_alien(self.canvas, (850, 330), 1.05)
-        draw_alien(self.canvas, (970, 350), 0.85)
-        draw_gallows(self.canvas, self.logic.err())
-
-        panel = pygame.Rect(125, 575, 850, 85)
-        pygame.draw.rect(self.canvas, (15, 20, 40), panel)
-        pygame.draw.rect(self.canvas, (160, 190, 255), panel, 4)
-
-        draw_text_with_bg(self.canvas, self.font_path, self.logic.show(),
-                          42, (550, 620))
-        draw_text_with_bg(self.canvas, self.font_path,
-                          f"Ошибки: {self.logic.wrong()}", 24, (60, 30), "left")
-        draw_text_with_bg(self.canvas, self.font_path,
-                          f"Попытки: {self.logic.err()} / 5", 24, (60, 64), "left")
-        draw_text_with_bg(self.canvas, self.font_path,
-                          "ПРОБЕЛ — новая игра после завершения.",
-                          22, (1040, 30), "right")
+        draw_astronaut(self.canvas, (230,385), .9)
+        for x,y,k in [(720,340,.9),(850,330,1.05),(970,350,.85)]:
+            draw_alien(self.canvas,(x,y),k)
+        limit = self.logic.max_errors
+        errors = self.logic.err()
+        draw_gallows(self.canvas, 5*errors//limit)
+        draw_text_with_bg(self.canvas,self.font_path,f"Ошибки: {self.logic.wrong()}",24,(60,30),"left")
+        draw_text_with_bg(self.canvas,self.font_path,f"Энергия: {limit-errors}/{limit}",24,(60,65),"left")
+        for i in range(limit):
+            rect = pygame.Rect(60+i*45,90,36,18)
+            pygame.draw.rect(self.canvas,(80,230,160) if i<limit-errors else (65,40,65),rect,border_radius=5)
+        draw_text_with_bg(self.canvas,self.font_path,f"Очки: {self.score} | Рекорд: {self.record}",24,(1040,30),"right")
+        draw_text_with_bg(self.canvas,self.font_path,self.words.get_hint(self.logic.word),24,(550,150))
+        draw_text_with_bg(self.canvas,self.font_path,"Подсказка использована" if self.hint_used else "F1 — открыть букву",22,(550,195))
+        n = len(self.logic.word)
+        gap = 8
+        w = min(58,(850-(n-1)*gap)//n)
+        start = (LOGICAL_W-n*w-(n-1)*gap)//2
+        for i,c in enumerate(self.logic.word):
+            rect = pygame.Rect(start+i*(w+gap),590,w,60)
+            good = c in self.logic.good
+            pygame.draw.rect(self.canvas,(25,85,65) if good else (25,30,60),rect,border_radius=8)
+            pygame.draw.rect(self.canvas,(80,230,160) if good else (140,150,220),rect,2,border_radius=8)
+            draw_text_with_bg(self.canvas,self.font_path,c if good else "_",30,rect.center,alpha_bg=0)
+        draw_text_with_bg(self.canvas,self.font_path,"ESC — меню",20,(550,675))
 
     def draw_ending(self):
         t = pygame.time.get_ticks() / 1000.0 - self.end_time
         draw_space(self.canvas)
 
         if self.state == WIN:
-            draw_rocket(self.canvas,
-                        (550 + math.sin(T * 2) * 45, 620 - t * 150), 1.2)
+            if t < 6:
+                draw_rocket(self.canvas,
+                            (550 + math.sin(T * 2) * 45, 620 - t * 150), 1.2)
             draw_text_with_bg(self.canvas, self.font_path, "ПОБЕДА!",
                               54, (550, 105))
             draw_text_with_bg(self.canvas, self.font_path,
@@ -428,8 +519,10 @@ class Game:
         else:  # HOLE
             draw_black_hole(self.canvas, (610, 360))
             p = clamp(t / 5)
-            draw_astronaut(self.canvas,
-                           (220 + p * 390, 445 - p * 90), 0.9 - 0.75 * p)
+            q = p ** 2
+            if p < 1:
+                draw_fading_astronaut(self.canvas, (220+390*q,445-85*q),
+                                      max(.15,.9*(1-p)), int(255*(1-p)))
             draw_alien(self.canvas, (150, 420), 0.9)
             draw_alien(self.canvas, (270, 410), 0.95)
             draw_text_with_bg(self.canvas, self.font_path,
@@ -444,18 +537,22 @@ class Game:
     def draw(self):
         self.canvas.fill((0, 0, 0))
 
-        if self.state == INTRO:
+        if self.state == MENU:
+            self.draw_menu()
+        elif self.state == INTRO:
             self.draw_intro()
         elif self.state == PLAY:
             self.draw_play()
         else:
             self.draw_ending()
 
+        self.draw_flash()
+
         # Масштабируем логический холст под окно
         win_w, win_h = self.screen.get_size()
         scale = min(win_w / LOGICAL_W, win_h / LOGICAL_H)
-        new_w = int(LOGICAL_W * scale)
-        new_h = int(LOGICAL_H * scale)
+        new_w = max(1, int(LOGICAL_W * scale))
+        new_h = max(1, int(LOGICAL_H * scale))
         scaled = pygame.transform.smoothscale(self.canvas, (new_w, new_h))
 
         self.screen.fill((0, 0, 0))
